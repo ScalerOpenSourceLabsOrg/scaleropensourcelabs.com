@@ -51,10 +51,12 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import Icon from "@/components/Icon";
 import Logo from "@/components/Logo";
 import Outline from "@/components/Outline";
 import ThemeToggle from "@/components/ThemeToggle";
-import { JOIN_HREF, LINKS, PAGES } from "@/content/site";
+import { DASHBOARD_HREF, JOIN_HREF, LINKS, PAGES } from "@/content/site";
+import { useAuth } from "@/lib/auth";
 
 /** The hamburger, and its open state. Three lines because a nav is a list.
  *  aria-hidden: the button carries the accessible name. */
@@ -88,6 +90,7 @@ function MenuIcon({ open }: { open: boolean }) {
 export default function Nav() {
   const pathname = usePathname();
   const [menu, setMenu] = useState(false);
+  const { user } = useAuth();
 
   // Close on navigation. Next keeps this component mounted across a client-side
   // route change, so without this the panel stays open over the page it just took
@@ -222,9 +225,20 @@ export default function Nav() {
               in — see the route row in Footer.tsx. That is the right weight for it:
               found by the person looking for it, out of the way of the one job this
               bar has. */}
-          <Link href={JOIN_HREF} className="btn btn-pop btn-compact shrink-0">
-            Join
-          </Link>
+          {user ? (
+            <Link
+              href={DASHBOARD_HREF}
+              aria-label="Member dashboard"
+              title="Dashboard"
+              className="flex h-[44px] w-[44px] shrink-0 items-center justify-center rounded-full border border-seam bg-accent-soft text-accent transition-colors duration-200 ease-in-out hover:border-accent/60 hover:bg-accent hover:text-bg sm:h-[40px] sm:w-[40px]"
+            >
+              <Icon name="user" size="1.125rem" strokeWidth={1.75} />
+            </Link>
+          ) : (
+            <Link href={JOIN_HREF} className="btn btn-pop btn-compact shrink-0">
+              Join
+            </Link>
+          )}
 
           {/* AFTER the Join button in source order, and that is deliberate: Join is
               the bar's one job, so it keeps the position closest to the thumb on a
