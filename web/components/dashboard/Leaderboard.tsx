@@ -35,7 +35,7 @@ import RequireProfile from "@/components/dashboard/RequireProfile";
 import SectionHead from "@/components/dashboard/SectionHead";
 import { useAuth } from "@/lib/auth";
 import { ago } from "@/lib/contributions";
-import { myRow, ranked, readLeaderboard, type Board, type RankedRow } from "@/lib/leaderboard";
+import { myRow, ranked, watchLeaderboard, type Board, type RankedRow } from "@/lib/leaderboard";
 import { toDate, type Profile } from "@/lib/profile";
 
 /** The figures under a name. `null` renders as an em dash rather than a zero — the row
@@ -162,35 +162,43 @@ function Standings({ profile, uid }: { profile: Profile; uid: string }) {
    *  not run look like a club where nobody has merged anything. */
   const [board, setBoard] = useState<Board | null | undefined>(undefined);
   const [error, setError] = useState("");
-  // Re-read when membership flips: an organiser admitting a student who is already on
-  // this page should replace the "not admitted" refusal without a reload.
+  // Resubscribe when membership flips: a refused listener is dead, so an organiser
+  // admitting a student who is already on this page needs a fresh one. The listener
+  // itself then picks up the rebuild that admission triggers, which lands a few seconds
+  // after the click and puts their own row on the board.
   const { isClubMember } = useAuth();
 
   useEffect(() => {
     let alive = true;
+    let unsub: (() => void) | undefined;
+    // NOT SWALLOWED INTO AN EMPTY TABLE. The likeliest failure here is the rules
+    // refusing a signed-in student the club has not admitted, and an empty board would
+    // read as "nobody has done anything" to the one person who needs to be told
+    // something else.
+    const refused = (e: unknown) => {
+      console.error("[osc] could not read the leaderboard", e);
+      if (alive) {
+        setError("Couldn't load the board. Just joined? An organiser has to admit you first.");
+        setBoard(null);
+      }
+    };
     void (async () => {
       try {
-        const b = await readLeaderboard();
-        if (alive) {
-          setError("");
-          setBoard(b);
-        }
+        const stop = await watchLeaderboard((b) => {
+          if (alive) {
+            setError("");
+            setBoard(b);
+          }
+        }, refused);
+        if (alive) unsub = stop;
+        else stop();
       } catch (e) {
-        // NOT SWALLOWED INTO AN EMPTY TABLE. The likeliest failure here is the rules
-        // refusing a signed-in student the club has not admitted, and an empty board
-        // would read as "nobody has done anything" to the one person who needs to be
-        // told something else.
-        console.error("[osc] could not read the leaderboard", e);
-        if (alive) {
-          setError(
-            "Couldn't load the board. Just joined? An organiser has to admit you first.",
-          );
-          setBoard(null);
-        }
+        refused(e);
       }
     })();
     return () => {
       alive = false;
+      unsub?.();
     };
   }, [isClubMember]);
 
