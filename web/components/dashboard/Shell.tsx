@@ -161,7 +161,7 @@ const NAV_IDLE = "text-slate hover:bg-sunk hover:text-ink";
 const NAV_CURRENT = "bg-accent-soft text-accent";
 
 export default function Shell({ children }: { children: React.ReactNode }) {
-  const { user, isAdmin, floorMentor, signOut } = useAuth();
+  const { user, isAdmin, isClubMember, floorMentor, signOut } = useAuth();
   const pathname = usePathname();
   /** ONBOARDING GETS THE BAR AND THE FOOTER AND NOTHING ELSE.
    *
@@ -334,7 +334,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
               </span>
               <span className="min-w-0">
                 <span className="block text-sm font-bold text-ink">
-                  {isAdmin ? "Organiser" : "Learner"}
+                  {isAdmin ? "Organiser" : isClubMember ? "Member" : "Learner"}
                 </span>
                 <span className="block truncate font-mono text-xs text-dust">
                   {handle}

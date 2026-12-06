@@ -33,6 +33,7 @@ import Link from "next/link";
 import Panel from "@/components/dashboard/Panel";
 import RequireProfile from "@/components/dashboard/RequireProfile";
 import SectionHead from "@/components/dashboard/SectionHead";
+import { useAuth } from "@/lib/auth";
 import { ago } from "@/lib/contributions";
 import { myRow, ranked, readLeaderboard, type Board, type RankedRow } from "@/lib/leaderboard";
 import { toDate, type Profile } from "@/lib/profile";
@@ -161,13 +162,19 @@ function Standings({ profile, uid }: { profile: Profile; uid: string }) {
    *  not run look like a club where nobody has merged anything. */
   const [board, setBoard] = useState<Board | null | undefined>(undefined);
   const [error, setError] = useState("");
+  // Re-read when membership flips: an organiser admitting a student who is already on
+  // this page should replace the "not admitted" refusal without a reload.
+  const { isClubMember } = useAuth();
 
   useEffect(() => {
     let alive = true;
     void (async () => {
       try {
         const b = await readLeaderboard();
-        if (alive) setBoard(b);
+        if (alive) {
+          setError("");
+          setBoard(b);
+        }
       } catch (e) {
         // NOT SWALLOWED INTO AN EMPTY TABLE. The likeliest failure here is the rules
         // refusing a signed-in student the club has not admitted, and an empty board
@@ -185,7 +192,7 @@ function Standings({ profile, uid }: { profile: Profile; uid: string }) {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [isClubMember]);
 
   const rows = board ? ranked(board.rows) : [];
   const mine = board ? myRow(rows, uid) : null;
