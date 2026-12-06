@@ -231,8 +231,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // "member". A client that disagreed would render members-only notices that the
   // database then refuses to hand over, which presents as a panel that is permanently
   // empty for exactly the people it was written for.
+  //
+  // A LISTENER, NOT A ONE-OFF READ. Membership is granted by an organiser while the
+  // student may already be signed in; a single getDoc at sign-in left them looking at the
+  // non-member view until they happened to reload. One listener on one document is
+  // cheap, and it is the student's own row, so the rules already allow it.
   useEffect(() => {
     let alive = true;
+    let unsub: (() => void) | undefined;
     if (!user) {
       setIsClubMember(user === null ? false : undefined);
       return;
@@ -244,16 +250,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (alive) setIsClubMember(false);
           return;
         }
-        const { doc, getDoc } = await import("firebase/firestore");
-        const snap = await getDoc(doc(db, USERS, user.uid));
-        const d = snap.exists() ? (snap.data() as { membership?: string }) : null;
-        if (alive) setIsClubMember(d?.membership === "member");
+        const { doc, onSnapshot } = await import("firebase/firestore");
+        if (!alive) return;
+        unsub = onSnapshot(
+          doc(db, USERS, user.uid),
+          (snap) => {
+            const d = snap.exists() ? (snap.data() as { membership?: string }) : null;
+            if (alive) setIsClubMember(d?.membership === "member");
+          },
+          () => {
+            if (alive) setIsClubMember(false);
+          },
+        );
       } catch {
         if (alive) setIsClubMember(false);
       }
     })();
     return () => {
       alive = false;
+      unsub?.();
     };
   }, [user]);
 
