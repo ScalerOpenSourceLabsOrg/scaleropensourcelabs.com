@@ -76,7 +76,7 @@ export default function ProfileCard({
    *  on one screen. */
   onSignOut?: () => void;
 }) {
-  const { isAdmin } = useAuth();
+  const { isAdmin, isClubMember } = useAuth();
   const p = profile;
   const joined = toDate(p.created_at);
   const receipt = tone === "receipt";
@@ -94,7 +94,7 @@ export default function ProfileCard({
   // `path` is optional now, so its row appears only when there is one.
   const rows: [string, string][] = [
     ["GitHub", p.github ? `@${p.github}` : "not given"],
-    ["Role", isAdmin ? "Organiser" : "Learner"],
+    ["Role", isAdmin ? "Organiser" : isClubMember ? "Member" : "Learner"],
     ["Joined", joined ? fmtDate(p.created_at) : "—"],
     ["Name", p.name],
     ["Hostel", labelOf(HOSTELS, p.hostel)],

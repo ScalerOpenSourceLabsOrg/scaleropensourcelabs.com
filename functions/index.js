@@ -1,9 +1,10 @@
-// The club's Cloud Functions. Four of them, in three unrelated jobs:
+// The club's Cloud Functions. Five of them, in three unrelated jobs:
 //
 //   emailOnApplication    emails the organisers when a row lands in `applications`.
 //   syncContributions     nightly, fetches every member's GitHub pull requests.
 //   refreshContributions  the same fetch for one member, on demand from the dashboard.
 //   tallyResponses        recounts a poll whenever somebody answers it.
+//   boardOnMembership     rebuilds the leaderboard when an organiser admits or removes someone.
 //
 // A NOTE ON THE FIRST ONE, because it is easy to read this file and assume it still
 // fires. It triggers on `applications/{id}`, which is the LEGACY collection from before
@@ -147,6 +148,9 @@ exports.emailOnApplication = onDocumentCreated(
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { onCall, HttpsError } = require("firebase-functions/v2/https");
 const admin = require("firebase-admin");
+// FieldValue from the modular entry point: `admin.firestore.FieldValue` is undefined
+// inside the Functions emulator, which wraps the namespaced export.
+const { FieldValue } = require("firebase-admin/firestore");
 
 const { fetchContributions, isValidHandle } = require("./github");
 
@@ -163,7 +167,8 @@ const USERS = "users";
 const CONTRIBUTIONS = "contributions";
 const FORMS = "forms";
 const RESPONSES = "responses";
-// The published ranking. One document, rebuilt nightly — see rebuildLeaderboard().
+// The published ranking. One document, rebuilt nightly and on membership changes — see
+// rebuildLeaderboard() and boardOnMembership.
 const LEADERBOARD = "leaderboard";
 const BOARD_ID = "current";
 
@@ -205,7 +210,7 @@ async function syncOne(uid, handle, token) {
     .firestore()
     .collection(CONTRIBUTIONS)
     .doc(uid)
-    .set({ uid, ...data, synced_at: admin.firestore.FieldValue.serverTimestamp() });
+    .set({ uid, ...data, synced_at: FieldValue.serverTimestamp() });
 }
 
 /** Read a row back as plain JSON, for handing to a callable's caller.
@@ -252,8 +257,10 @@ async function readOne(uid) {
  *  next build. If the club ever wants to be on the board without publishing a handle,
  *  that is a real opt-in field and a rules change, not a tweak here.
  *
- *  BUILT BY THE NIGHTLY SWEEP AND NOWHERE ELSE. The obvious addition is to rebuild it
- *  at the end of refreshContributions() so a member who just merged something sees
+ *  BUILT BY THE NIGHTLY SWEEP AND ON MEMBERSHIP CHANGES (boardOnMembership, at the end
+ *  of this file), because who is on the board changes then. NOT on refresh: the obvious
+ *  addition is to rebuild it at the end of refreshContributions() so a member who just
+ *  merged something sees
  *  themselves move — and that is two full collection reads per press of a button with
  *  a ten-minute cooldown, on the one path a member can trigger at will. The board
  *  carries `built_at` and the page says "as of ..." instead, which is both cheaper and
@@ -307,7 +314,7 @@ async function rebuildLeaderboard() {
       // How many were ranked in total, so a member who is not in the top hundred can be
       // told that plainly rather than being left to wonder whether the sync missed them.
       counted: rows.length,
-      built_at: admin.firestore.FieldValue.serverTimestamp(),
+      built_at: FieldValue.serverTimestamp(),
     });
 
   logger.info(`Leaderboard rebuilt: ${rows.length} ranked, top ${Math.min(rows.length, BOARD_SIZE)} published.`);
@@ -544,3 +551,59 @@ exports.tallyResponses = onDocumentWritten(
   },
 );
 
+
+// ---------------------------------------------------------------------------------
+// LEADERBOARD ON MEMBERSHIP CHANGE
+//
+// The board lists admitted members only, so an organiser admitting somebody used to
+// leave them off it until the nightly sweep, and removing somebody left them on it for
+// the same day. This rebuilds the board as soon as `membership` changes on a profile.
+//
+// IT FIRES ON EVERY PROFILE WRITE and returns at once unless `membership` itself
+// changed, so a member editing their own name costs one invocation and no reads.
+//
+// A NEW MEMBER WHO WAS NEVER SYNCED IS FETCHED FIRST. The sweep covers 100 rows a night,
+// so somebody who added a handle today may have no counts yet, and rebuilding without
+// them would still leave them off. One member is three GitHub searches, on a path only
+// an organiser can trigger. A fetch that fails is logged and the board is rebuilt
+// anyway; they are picked up by the next sweep.
+//
+// ONE INSTANCE, so an organiser admitting ten people in a row gets ten rebuilds in
+// order rather than ten racing writes. Each rebuild is two collection reads.
+exports.boardOnMembership = onDocumentWritten(
+  {
+    document: "users/{uid}",
+    secrets: [GITHUB_TOKEN],
+    maxInstances: 1,
+    retry: false,
+    timeoutSeconds: 120,
+  },
+  async (event) => {
+    const before = event.data?.before?.data();
+    const after = event.data?.after?.data();
+    const was = before?.membership === "member";
+    const is = after?.membership === "member";
+    if (was === is) return;
+
+    const uid = event.params.uid;
+    const handle = (after?.github ?? "").trim();
+    if (is && isValidHandle(handle)) {
+      const row = await admin.firestore().collection(CONTRIBUTIONS).doc(uid).get();
+      const sameHandle =
+        (row.data()?.github ?? "").trim().toLowerCase() === handle.toLowerCase();
+      if (!row.exists || !sameHandle) {
+        try {
+          await syncOne(uid, handle, GITHUB_TOKEN.value() || "");
+        } catch (err) {
+          logger.error("Could not sync a new member before rebuilding the board.", {
+            uid,
+            code: err.code ?? "unknown",
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    }
+
+    await rebuildLeaderboard();
+  },
+);

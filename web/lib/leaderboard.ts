@@ -13,7 +13,8 @@
 // text (see lib/contributions.ts), so a row is "activity for the handle we were given",
 // not "this person's work" — and nobody appears until they publish a handle themselves.
 //
-// IT IS A SNAPSHOT, NOT A LIVE FIGURE. The board is rebuilt by the nightly sweep, so a
+// IT IS A SNAPSHOT, NOT A LIVE FIGURE. The board is rebuilt by the nightly sweep (and
+// when an organiser admits or removes somebody, which changes who is on it), so a
 // member who merged something an hour ago is not on it yet at that number. `built_at` is
 // carried for exactly that reason and the page prints it; a leaderboard that implies it
 // is live is a leaderboard somebody refreshes at midnight.
@@ -57,8 +58,30 @@ export async function readLeaderboard(): Promise<Board | null> {
   if (!db) throw new Error("Firebase is not configured");
   const { doc, getDoc } = await import("firebase/firestore");
   const snap = await getDoc(doc(db, LEADERBOARD, LEADERBOARD_DOC));
-  if (!snap.exists()) return null;
-  const d = snap.data() as Partial<Board>;
+  return snap.exists() ? toBoard(snap.data() as Partial<Board>) : null;
+}
+
+/** The same document, kept live. The board is also rebuilt when an organiser admits or
+ *  removes somebody (functions/index.js, boardOnMembership), a few seconds after the
+ *  click, so a page that read it once would miss the row it was opened to see.
+ *
+ *  Same contract as readLeaderboard: null for a board never built, and a refusal goes to
+ *  `onError` rather than an empty board. Returns the unsubscribe. */
+export async function watchLeaderboard(
+  onBoard: (b: Board | null) => void,
+  onError: (e: unknown) => void,
+): Promise<() => void> {
+  const db = await getDb();
+  if (!db) throw new Error("Firebase is not configured");
+  const { doc, onSnapshot } = await import("firebase/firestore");
+  return onSnapshot(
+    doc(db, LEADERBOARD, LEADERBOARD_DOC),
+    (snap) => onBoard(snap.exists() ? toBoard(snap.data() as Partial<Board>) : null),
+    onError,
+  );
+}
+
+function toBoard(d: Partial<Board>): Board {
   return {
     rows: Array.isArray(d.rows) ? (d.rows as BoardRow[]) : [],
     counted: typeof d.counted === "number" ? d.counted : (d.rows?.length ?? 0),
